@@ -1,20 +1,23 @@
-# Webhook Manager MCP Server
+# LoginRadius Webhook Manager MCP Server
 
-A Golang MCP (Model Context Protocol) server for managing webhooks through a third-party API.
+A Golang MCP (Model Context Protocol) server for managing webhooks through the LoginRadius API.
 
 ## Features
 
-This MCP server provides three tools for webhook management:
+This MCP server provides six tools for webhook management:
 
-1. **list_webhooks** - List all webhooks from the API
-2. **add_webhook** - Create a new webhook
-3. **update_webhook** - Update an existing webhook
+1. **list_webhooks** - List all webhook configurations
+2. **add_webhook** - Create a new webhook configuration
+3. **update_webhook** - Update an existing webhook configuration
+4. **get_webhook_by_id** - Retrieve details of a specific webhook
+5. **delete_webhook** - Delete a webhook configuration
+6. **list_webhook_events** - List all available webhook events
 
 ## Prerequisites
 
 - Go 1.21 or higher
-- A third-party API that supports webhook management
-- Bearer token for API authentication
+- LoginRadius account with webhook management enabled
+- M2M Bearer token for API authentication
 
 ## Installation
 
@@ -39,16 +42,16 @@ cp .env.example .env
 
 Set the following environment variables:
 
-- `WEBHOOK_API_URL` - Base URL of your webhook API (default: https://api.example.com/v1)
-- `WEBHOOK_BEARER_TOKEN` - Bearer token for API authentication
+- `WEBHOOK_API_URL` - Base URL of LoginRadius webhook API (default: https://api.loginradius.com/v2/manage)
+- `WEBHOOK_BEARER_TOKEN` - M2M Bearer token for API authentication
 
 ## Usage
 
 ### Running the Server
 
 ```bash
-export WEBHOOK_BEARER_TOKEN="your-bearer-token-here"
-export WEBHOOK_API_URL="https://api.example.com/v1"
+export WEBHOOK_BEARER_TOKEN="your-m2m-bearer-token-here"
+export WEBHOOK_API_URL="https://api.loginradius.com/v2/manage"
 go run main.go
 ```
 
@@ -63,7 +66,7 @@ go build -o webhook-manager .
 
 ### 1. list_webhooks
 
-Lists all webhooks from the API.
+Lists all webhook configurations from the LoginRadius API.
 
 **Parameters:** None
 
@@ -71,73 +74,152 @@ Lists all webhooks from the API.
 ```
 Found 2 webhooks:
 
-1. Webhook ID: wh_123
-   URL: https://example.com/webhook1
-   Active: true
-   Events: [order.created order.updated]
-   Description: Production webhook
+1. Webhook ID: wh_001
+   Name: Login Webhook
+   Target URL: https://example.com/webhook/login
+   Event: Login
+   Created: 2025-04-08T12:00:00Z
+   Last Modified: 2025-04-08T12:30:00Z
 
-2. Webhook ID: wh_456
-   URL: https://example.com/webhook2
-   Active: false
-   Events: [user.signup]
+2. Webhook ID: wh_002
+   Name: Registration Webhook
+   Target URL: https://example.com/webhook/register
+   Event: Register
+   Created: 2025-04-08T13:00:00Z
 ```
 
 ### 2. add_webhook
 
-Creates a new webhook.
+Creates a new webhook configuration.
 
 **Parameters:**
-- `url` (required, string) - The webhook URL endpoint
-- `events` (required, array of strings) - List of events to subscribe to
-- `description` (optional, string) - Description for the webhook
-- `metadata` (optional, object) - Additional metadata
+- `target_url` (required, string) - The webhook target URL endpoint
+- `event` (required, string) - The event that triggers the webhook (e.g., Login, Register, UpdateProfile)
+- `name` (optional, string) - Name for the webhook
+- `secret_name` (optional, string) - Secret name for the webhook
+- `custom_objects` (optional, string) - Custom objects associated with the webhook
+- `headers` (optional, object) - Headers to include in webhook requests
+- `query_params` (optional, object) - Query parameters to include in webhook requests
+- `authentication` (optional, object) - Authentication configuration (Basic or Bearer)
 
 **Example:**
 ```json
 {
-  "url": "https://example.com/my-webhook",
-  "events": ["order.created", "order.updated"],
-  "description": "Production webhook for orders",
-  "metadata": {
-    "environment": "production",
-    "team": "backend"
+  "target_url": "https://example.com/webhook/login",
+  "event": "Login",
+  "name": "Production Login Webhook",
+  "secret_name": "my-secret",
+  "headers": {
+    "x-custom-header": "value"
+  },
+  "query_params": {
+    "apikey": "12345"
+  },
+  "authentication": {
+    "auth_type": "Basic",
+    "basic_auth": {
+      "username": "admin",
+      "password": "password123"
+    }
   }
 }
 ```
 
 ### 3. update_webhook
 
-Updates an existing webhook.
+Updates an existing webhook configuration.
 
 **Parameters:**
 - `webhook_id` (required, string) - The ID of the webhook to update
-- `url` (optional, string) - New webhook URL endpoint
-- `events` (optional, array of strings) - New list of events
-- `active` (optional, boolean) - Whether the webhook is active
-- `description` (optional, string) - New description
-- `metadata` (optional, object) - New metadata
+- `target_url` (required, string) - The new webhook target URL endpoint
+- `name` (optional, string) - New name for the webhook
+- `secret_name` (optional, string) - New secret name
+- `custom_objects` (optional, string) - Custom objects
+- `headers` (optional, object) - Headers to include in webhook requests
+- `query_params` (optional, object) - Query parameters
+- `authentication` (optional, object) - Authentication configuration
 
 **Example:**
 ```json
 {
-  "webhook_id": "wh_123",
-  "active": false,
-  "description": "Disabled for maintenance"
+  "webhook_id": "wh_001",
+  "target_url": "https://example.com/webhook/login-v2",
+  "name": "Updated Login Webhook",
+  "headers": {
+    "x-updated-header": "new-value"
+  }
 }
+```
+
+### 4. get_webhook_by_id
+
+Retrieves details of a specific webhook by its ID.
+
+**Parameters:**
+- `webhook_id` (required, string) - The ID of the webhook to retrieve
+
+**Example:**
+```json
+{
+  "webhook_id": "wh_001"
+}
+```
+
+### 5. delete_webhook
+
+Deletes a webhook configuration by its ID.
+
+**Parameters:**
+- `webhook_id` (required, string) - The ID of the webhook to delete
+
+**Example:**
+```json
+{
+  "webhook_id": "wh_001"
+}
+```
+
+### 6. list_webhook_events
+
+Lists all available webhook events that can be subscribed to.
+
+**Parameters:** None
+
+**Example Response:**
+```
+Available Webhook Events (40):
+
+1. Login
+2. Register
+3. UpdateProfile
+4. ResetPassword
+5. ChangePassword
+6. EmailVerification
+...
 ```
 
 ## API Integration
 
-The server expects the third-party API to have the following endpoints:
+This server integrates with the LoginRadius Webhook Management API:
 
-- `GET /webhooks` - List all webhooks
-- `POST /webhooks` - Create a new webhook
-- `PUT /webhooks/{id}` - Update a webhook
+**Base URL:** `https://api.loginradius.com/v2/manage`
 
+**Endpoints:**
+- `GET /webhooks` - List all webhook configurations
+- `POST /webhooks` - Create a new webhook configuration
+- `GET /webhooks/{hookId}` - Retrieve a specific webhook by ID
+- `PUT /webhooks/{hookId}` - Update an existing webhook
+- `DELETE /webhooks/{hookId}` - Delete a webhook configuration
+- `GET /webhooks/events` - List all available webhook events
+
+**Authentication:**
 All requests include:
-- `Authorization: Bearer {token}` header
+- `Authorization: Bearer {M2M-token}` header
 - `Content-Type: application/json` header
+- `Accept: application/json` header
+
+**Supported Events:**
+Login, Register, UpdateProfile, ResetPassword, ChangePassword, EmailVerification, AddEmail, RemoveEmail, BlockAccount, DeleteAccount, SetUsername, AssignRoles, UnassignRoles, SetPassword, LinkAccount, UnlinkAccount, UpdatePhoneId, VerifyPhoneNumber, and many more.
 
 ## Development
 

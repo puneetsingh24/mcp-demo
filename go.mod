@@ -4,4 +4,4 @@ go 1.21
 
 // Note: Update the version to the latest available once the SDK is published
 // You can use: go get github.com/modelcontextprotocol/go-sdk@latest
-require github.com/modelcontextprotocol/go-sdk latest
+require github.com/modelcontextprotocol/go-sdk v0.1.0

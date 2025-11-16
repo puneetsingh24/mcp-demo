@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	// API configuration - these should be set via environment variables
-	defaultAPIBaseURL = "https://api.example.com/v1"
+	// API configuration - LoginRadius webhook management API
+	defaultAPIBaseURL = "https://api.loginradius.com/v2/manage"
 )
 
 type WebhookServer struct {
@@ -24,19 +24,80 @@ type WebhookServer struct {
 	httpClient  *http.Client
 }
 
-// Webhook represents a webhook structure
-type Webhook struct {
-	ID          string                 `json:"id,omitempty"`
-	URL         string                 `json:"url"`
-	Events      []string               `json:"events"`
-	Active      bool                   `json:"active"`
-	Description string                 `json:"description,omitempty"`
-	Metadata    map[string]interface{} `json:"metadata,omitempty"`
+// LoginRadius API data structures
+
+// BasicAuthWebhook represents basic authentication credentials
+type BasicAuthWebhook struct {
+	Username string  `json:"Username"`
+	Password *string `json:"Password,omitempty"`
 }
 
-type ListWebhooksResponse struct {
-	Webhooks []Webhook `json:"webhooks"`
-	Total    int       `json:"total"`
+// BearerToken represents bearer token authentication
+type BearerToken struct {
+	Token *string `json:"Token,omitempty"`
+}
+
+// WebhookAuthentication represents authentication configuration
+type WebhookAuthentication struct {
+	AuthType    string            `json:"AuthType"` // "Basic" or "Bearer"
+	BasicAuth   *BasicAuthWebhook `json:"BasicAuth,omitempty"`
+	BearerToken *BearerToken      `json:"BearerToken,omitempty"`
+}
+
+// WebhookSubscription represents a webhook configuration
+type WebhookSubscription struct {
+	ID                   string                  `json:"Id,omitempty"`
+	TargetURL            string                  `json:"TargetUrl"`
+	Event                string                  `json:"Event"`
+	CreatedDate          string                  `json:"CreatedDate,omitempty"`
+	LastModifiedDate     string                  `json:"LastModifiedDate,omitempty"`
+	SecretName           string                  `json:"SecretName,omitempty"`
+	Name                 string                  `json:"Name,omitempty"`
+	IsIntegrationWebhook bool                    `json:"IsIntegrationWebhook,omitempty"`
+	Headers              map[string]string       `json:"Headers,omitempty"`
+	QueryParams          map[string]string       `json:"QueryParams,omitempty"`
+	Authentication       *WebhookAuthentication  `json:"Authentication,omitempty"`
+}
+
+// WebhookSubscriptionResponse wraps the list of webhooks
+type WebhookSubscriptionResponse struct {
+	Data []WebhookSubscription `json:"Data"`
+}
+
+// WebhookSubscriptionCreateModel represents the request body for creating a webhook
+type WebhookSubscriptionCreateModel struct {
+	Event          string                 `json:"Event"`
+	TargetURL      string                 `json:"TargetUrl"`
+	Name           string                 `json:"Name,omitempty"`
+	SecretName     string                 `json:"SecretName,omitempty"`
+	CustomObjects  string                 `json:"CustomObjects,omitempty"`
+	Headers        map[string]string      `json:"Headers,omitempty"`
+	QueryParams    map[string]string      `json:"QueryParams,omitempty"`
+	Authentication *WebhookAuthentication `json:"Authentication,omitempty"`
+}
+
+// WebhookSubscriptionUpdateModel represents the request body for updating a webhook
+type WebhookSubscriptionUpdateModel struct {
+	TargetURL      string                 `json:"TargetUrl"`
+	Name           *string                `json:"Name,omitempty"`
+	SecretName     string                 `json:"SecretName,omitempty"`
+	CustomObjects  string                 `json:"CustomObjects,omitempty"`
+	Headers        map[string]string      `json:"Headers,omitempty"`
+	QueryParams    map[string]string      `json:"QueryParams,omitempty"`
+	Authentication *WebhookAuthentication `json:"Authentication,omitempty"`
+}
+
+// DeleteResponse represents the response from a delete operation
+type DeleteResponse struct {
+	IsDeleted bool `json:"IsDeleted"`
+}
+
+// ErrorResponse represents an error response from the API
+type ErrorResponse struct {
+	Message     string  `json:"Message"`
+	Description string  `json:"Description"`
+	ErrorCode   int     `json:"ErrorCode"`
+	Code        *int    `json:"Code,omitempty"`
 }
 
 func NewWebhookServer() *WebhookServer {
@@ -105,20 +166,35 @@ func (ws *WebhookServer) listWebhooks(ctx context.Context, args map[string]inter
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to list webhooks: %v", err)), nil
 	}
 
-	var response ListWebhooksResponse
+	var response WebhookSubscriptionResponse
 	if err := json.Unmarshal(respBody, &response); err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to parse response: %v", err)), nil
 	}
 
 	// Format the response as a readable text
-	resultText := fmt.Sprintf("Found %d webhooks:\n\n", response.Total)
-	for i, webhook := range response.Webhooks {
+	resultText := fmt.Sprintf("Found %d webhooks:\n\n", len(response.Data))
+	for i, webhook := range response.Data {
 		resultText += fmt.Sprintf("%d. Webhook ID: %s\n", i+1, webhook.ID)
-		resultText += fmt.Sprintf("   URL: %s\n", webhook.URL)
-		resultText += fmt.Sprintf("   Active: %t\n", webhook.Active)
-		resultText += fmt.Sprintf("   Events: %v\n", webhook.Events)
-		if webhook.Description != "" {
-			resultText += fmt.Sprintf("   Description: %s\n", webhook.Description)
+		resultText += fmt.Sprintf("   Name: %s\n", webhook.Name)
+		resultText += fmt.Sprintf("   Target URL: %s\n", webhook.TargetURL)
+		resultText += fmt.Sprintf("   Event: %s\n", webhook.Event)
+		if webhook.SecretName != "" {
+			resultText += fmt.Sprintf("   Secret Name: %s\n", webhook.SecretName)
+		}
+		if webhook.CreatedDate != "" {
+			resultText += fmt.Sprintf("   Created: %s\n", webhook.CreatedDate)
+		}
+		if webhook.LastModifiedDate != "" {
+			resultText += fmt.Sprintf("   Last Modified: %s\n", webhook.LastModifiedDate)
+		}
+		if len(webhook.Headers) > 0 {
+			resultText += fmt.Sprintf("   Headers: %v\n", webhook.Headers)
+		}
+		if len(webhook.QueryParams) > 0 {
+			resultText += fmt.Sprintf("   Query Params: %v\n", webhook.QueryParams)
+		}
+		if webhook.Authentication != nil {
+			resultText += fmt.Sprintf("   Auth Type: %s\n", webhook.Authentication.AuthType)
 		}
 		resultText += "\n"
 	}
@@ -131,55 +207,107 @@ func (ws *WebhookServer) addWebhook(ctx context.Context, args map[string]interfa
 	log.Println("Adding webhook...")
 
 	// Extract and validate required parameters
-	url, ok := args["url"].(string)
-	if !ok || url == "" {
-		return mcp.NewToolResultError("Missing required parameter: url"), nil
+	targetURL, ok := args["target_url"].(string)
+	if !ok || targetURL == "" {
+		return mcp.NewToolResultError("Missing required parameter: target_url"), nil
 	}
 
-	eventsInterface, ok := args["events"].([]interface{})
-	if !ok {
-		return mcp.NewToolResultError("Missing required parameter: events (must be an array)"), nil
+	event, ok := args["event"].(string)
+	if !ok || event == "" {
+		return mcp.NewToolResultError("Missing required parameter: event"), nil
 	}
 
-	events := make([]string, len(eventsInterface))
-	for i, e := range eventsInterface {
-		if eventStr, ok := e.(string); ok {
-			events[i] = eventStr
-		} else {
-			return mcp.NewToolResultError("Invalid events array: all items must be strings"), nil
-		}
-	}
-
-	webhook := Webhook{
-		URL:    url,
-		Events: events,
-		Active: true,
+	createModel := WebhookSubscriptionCreateModel{
+		TargetURL: targetURL,
+		Event:     event,
 	}
 
 	// Optional parameters
-	if desc, ok := args["description"].(string); ok {
-		webhook.Description = desc
+	if name, ok := args["name"].(string); ok {
+		createModel.Name = name
 	}
 
-	if metadata, ok := args["metadata"].(map[string]interface{}); ok {
-		webhook.Metadata = metadata
+	if secretName, ok := args["secret_name"].(string); ok {
+		createModel.SecretName = secretName
 	}
 
-	respBody, err := ws.makeAPIRequest(ctx, "POST", "/webhooks", webhook)
+	if customObjects, ok := args["custom_objects"].(string); ok {
+		createModel.CustomObjects = customObjects
+	}
+
+	// Handle headers
+	if headersInterface, ok := args["headers"].(map[string]interface{}); ok {
+		headers := make(map[string]string)
+		for k, v := range headersInterface {
+			if strVal, ok := v.(string); ok {
+				headers[k] = strVal
+			}
+		}
+		createModel.Headers = headers
+	}
+
+	// Handle query params
+	if queryParamsInterface, ok := args["query_params"].(map[string]interface{}); ok {
+		queryParams := make(map[string]string)
+		for k, v := range queryParamsInterface {
+			if strVal, ok := v.(string); ok {
+				queryParams[k] = strVal
+			}
+		}
+		createModel.QueryParams = queryParams
+	}
+
+	// Handle authentication
+	if authInterface, ok := args["authentication"].(map[string]interface{}); ok {
+		auth := &WebhookAuthentication{}
+		if authType, ok := authInterface["auth_type"].(string); ok {
+			auth.AuthType = authType
+
+			if authType == "Basic" {
+				if basicAuthInterface, ok := authInterface["basic_auth"].(map[string]interface{}); ok {
+					basicAuth := &BasicAuthWebhook{}
+					if username, ok := basicAuthInterface["username"].(string); ok {
+						basicAuth.Username = username
+					}
+					if password, ok := basicAuthInterface["password"].(string); ok {
+						basicAuth.Password = &password
+					}
+					auth.BasicAuth = basicAuth
+				}
+			} else if authType == "Bearer" {
+				if bearerTokenInterface, ok := authInterface["bearer_token"].(map[string]interface{}); ok {
+					bearerToken := &BearerToken{}
+					if token, ok := bearerTokenInterface["token"].(string); ok {
+						bearerToken.Token = &token
+					}
+					auth.BearerToken = bearerToken
+				}
+			}
+		}
+		createModel.Authentication = auth
+	}
+
+	respBody, err := ws.makeAPIRequest(ctx, "POST", "/webhooks", createModel)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to add webhook: %v", err)), nil
 	}
 
-	var createdWebhook Webhook
+	var createdWebhook WebhookSubscription
 	if err := json.Unmarshal(respBody, &createdWebhook); err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to parse response: %v", err)), nil
 	}
 
 	resultText := fmt.Sprintf("Webhook created successfully!\n\n")
 	resultText += fmt.Sprintf("ID: %s\n", createdWebhook.ID)
-	resultText += fmt.Sprintf("URL: %s\n", createdWebhook.URL)
-	resultText += fmt.Sprintf("Active: %t\n", createdWebhook.Active)
-	resultText += fmt.Sprintf("Events: %v\n", createdWebhook.Events)
+	resultText += fmt.Sprintf("Name: %s\n", createdWebhook.Name)
+	resultText += fmt.Sprintf("Target URL: %s\n", createdWebhook.TargetURL)
+	resultText += fmt.Sprintf("Event: %s\n", createdWebhook.Event)
+	if createdWebhook.SecretName != "" {
+		resultText += fmt.Sprintf("Secret Name: %s\n", createdWebhook.SecretName)
+	}
+	if createdWebhook.CreatedDate != "" {
+		resultText += fmt.Sprintf("Created: %s\n", createdWebhook.CreatedDate)
+	}
 
 	return mcp.NewToolResultText(resultText), nil
 }
@@ -194,57 +322,198 @@ func (ws *WebhookServer) updateWebhook(ctx context.Context, args map[string]inte
 		return mcp.NewToolResultError("Missing required parameter: webhook_id"), nil
 	}
 
-	// Build update payload with provided fields
-	updateData := make(map[string]interface{})
-
-	if url, ok := args["url"].(string); ok && url != "" {
-		updateData["url"] = url
+	targetURL, ok := args["target_url"].(string)
+	if !ok || targetURL == "" {
+		return mcp.NewToolResultError("Missing required parameter: target_url"), nil
 	}
 
-	if eventsInterface, ok := args["events"].([]interface{}); ok {
-		events := make([]string, len(eventsInterface))
-		for i, e := range eventsInterface {
-			if eventStr, ok := e.(string); ok {
-				events[i] = eventStr
-			} else {
-				return mcp.NewToolResultError("Invalid events array: all items must be strings"), nil
+	updateModel := WebhookSubscriptionUpdateModel{
+		TargetURL: targetURL,
+	}
+
+	// Optional parameters
+	if name, ok := args["name"].(string); ok {
+		updateModel.Name = &name
+	}
+
+	if secretName, ok := args["secret_name"].(string); ok {
+		updateModel.SecretName = secretName
+	}
+
+	if customObjects, ok := args["custom_objects"].(string); ok {
+		updateModel.CustomObjects = customObjects
+	}
+
+	// Handle headers
+	if headersInterface, ok := args["headers"].(map[string]interface{}); ok {
+		headers := make(map[string]string)
+		for k, v := range headersInterface {
+			if strVal, ok := v.(string); ok {
+				headers[k] = strVal
 			}
 		}
-		updateData["events"] = events
+		updateModel.Headers = headers
 	}
 
-	if active, ok := args["active"].(bool); ok {
-		updateData["active"] = active
+	// Handle query params
+	if queryParamsInterface, ok := args["query_params"].(map[string]interface{}); ok {
+		queryParams := make(map[string]string)
+		for k, v := range queryParamsInterface {
+			if strVal, ok := v.(string); ok {
+				queryParams[k] = strVal
+			}
+		}
+		updateModel.QueryParams = queryParams
 	}
 
-	if desc, ok := args["description"].(string); ok {
-		updateData["description"] = desc
-	}
+	// Handle authentication
+	if authInterface, ok := args["authentication"].(map[string]interface{}); ok {
+		auth := &WebhookAuthentication{}
+		if authType, ok := authInterface["auth_type"].(string); ok {
+			auth.AuthType = authType
 
-	if metadata, ok := args["metadata"].(map[string]interface{}); ok {
-		updateData["metadata"] = metadata
-	}
-
-	if len(updateData) == 0 {
-		return mcp.NewToolResultError("No fields provided to update"), nil
+			if authType == "Basic" {
+				if basicAuthInterface, ok := authInterface["basic_auth"].(map[string]interface{}); ok {
+					basicAuth := &BasicAuthWebhook{}
+					if username, ok := basicAuthInterface["username"].(string); ok {
+						basicAuth.Username = username
+					}
+					if password, ok := basicAuthInterface["password"].(string); ok {
+						basicAuth.Password = &password
+					}
+					auth.BasicAuth = basicAuth
+				}
+			} else if authType == "Bearer" {
+				if bearerTokenInterface, ok := authInterface["bearer_token"].(map[string]interface{}); ok {
+					bearerToken := &BearerToken{}
+					if token, ok := bearerTokenInterface["token"].(string); ok {
+						bearerToken.Token = &token
+					}
+					auth.BearerToken = bearerToken
+				}
+			}
+		}
+		updateModel.Authentication = auth
 	}
 
 	endpoint := fmt.Sprintf("/webhooks/%s", webhookID)
-	respBody, err := ws.makeAPIRequest(ctx, "PUT", endpoint, updateData)
+	respBody, err := ws.makeAPIRequest(ctx, "PUT", endpoint, updateModel)
 	if err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to update webhook: %v", err)), nil
 	}
 
-	var updatedWebhook Webhook
+	var updatedWebhook WebhookSubscription
 	if err := json.Unmarshal(respBody, &updatedWebhook); err != nil {
 		return mcp.NewToolResultError(fmt.Sprintf("Failed to parse response: %v", err)), nil
 	}
 
 	resultText := fmt.Sprintf("Webhook updated successfully!\n\n")
 	resultText += fmt.Sprintf("ID: %s\n", updatedWebhook.ID)
-	resultText += fmt.Sprintf("URL: %s\n", updatedWebhook.URL)
-	resultText += fmt.Sprintf("Active: %t\n", updatedWebhook.Active)
-	resultText += fmt.Sprintf("Events: %v\n", updatedWebhook.Events)
+	resultText += fmt.Sprintf("Name: %s\n", updatedWebhook.Name)
+	resultText += fmt.Sprintf("Target URL: %s\n", updatedWebhook.TargetURL)
+	resultText += fmt.Sprintf("Event: %s\n", updatedWebhook.Event)
+	if updatedWebhook.LastModifiedDate != "" {
+		resultText += fmt.Sprintf("Last Modified: %s\n", updatedWebhook.LastModifiedDate)
+	}
+
+	return mcp.NewToolResultText(resultText), nil
+}
+
+// getWebhookByID handles the get_webhook_by_id tool
+func (ws *WebhookServer) getWebhookByID(ctx context.Context, args map[string]interface{}) (*mcp.CallToolResult, error) {
+	log.Println("Getting webhook by ID...")
+
+	// Extract and validate required parameters
+	webhookID, ok := args["webhook_id"].(string)
+	if !ok || webhookID == "" {
+		return mcp.NewToolResultError("Missing required parameter: webhook_id"), nil
+	}
+
+	endpoint := fmt.Sprintf("/webhooks/%s", webhookID)
+	respBody, err := ws.makeAPIRequest(ctx, "GET", endpoint, nil)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("Failed to get webhook: %v", err)), nil
+	}
+
+	var webhook WebhookSubscription
+	if err := json.Unmarshal(respBody, &webhook); err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("Failed to parse response: %v", err)), nil
+	}
+
+	resultText := fmt.Sprintf("Webhook Details:\n\n")
+	resultText += fmt.Sprintf("ID: %s\n", webhook.ID)
+	resultText += fmt.Sprintf("Name: %s\n", webhook.Name)
+	resultText += fmt.Sprintf("Target URL: %s\n", webhook.TargetURL)
+	resultText += fmt.Sprintf("Event: %s\n", webhook.Event)
+	if webhook.SecretName != "" {
+		resultText += fmt.Sprintf("Secret Name: %s\n", webhook.SecretName)
+	}
+	if webhook.CreatedDate != "" {
+		resultText += fmt.Sprintf("Created: %s\n", webhook.CreatedDate)
+	}
+	if webhook.LastModifiedDate != "" {
+		resultText += fmt.Sprintf("Last Modified: %s\n", webhook.LastModifiedDate)
+	}
+	if len(webhook.Headers) > 0 {
+		resultText += fmt.Sprintf("Headers: %v\n", webhook.Headers)
+	}
+	if len(webhook.QueryParams) > 0 {
+		resultText += fmt.Sprintf("Query Params: %v\n", webhook.QueryParams)
+	}
+	if webhook.Authentication != nil {
+		resultText += fmt.Sprintf("Auth Type: %s\n", webhook.Authentication.AuthType)
+	}
+
+	return mcp.NewToolResultText(resultText), nil
+}
+
+// deleteWebhook handles the delete_webhook tool
+func (ws *WebhookServer) deleteWebhook(ctx context.Context, args map[string]interface{}) (*mcp.CallToolResult, error) {
+	log.Println("Deleting webhook...")
+
+	// Extract and validate required parameters
+	webhookID, ok := args["webhook_id"].(string)
+	if !ok || webhookID == "" {
+		return mcp.NewToolResultError("Missing required parameter: webhook_id"), nil
+	}
+
+	endpoint := fmt.Sprintf("/webhooks/%s", webhookID)
+	respBody, err := ws.makeAPIRequest(ctx, "DELETE", endpoint, nil)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("Failed to delete webhook: %v", err)), nil
+	}
+
+	var response DeleteResponse
+	if err := json.Unmarshal(respBody, &response); err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("Failed to parse response: %v", err)), nil
+	}
+
+	if response.IsDeleted {
+		return mcp.NewToolResultText(fmt.Sprintf("Webhook %s deleted successfully!", webhookID)), nil
+	}
+
+	return mcp.NewToolResultError("Failed to delete webhook"), nil
+}
+
+// listWebhookEvents handles the list_webhook_events tool
+func (ws *WebhookServer) listWebhookEvents(ctx context.Context, args map[string]interface{}) (*mcp.CallToolResult, error) {
+	log.Println("Listing webhook events...")
+
+	respBody, err := ws.makeAPIRequest(ctx, "GET", "/webhooks/events", nil)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("Failed to list webhook events: %v", err)), nil
+	}
+
+	// The response is a simple string array
+	var events []string
+	if err := json.Unmarshal(respBody, &events); err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("Failed to parse response: %v", err)), nil
+	}
+
+	resultText := fmt.Sprintf("Available Webhook Events (%d):\n\n", len(events))
+	for i, event := range events {
+		resultText += fmt.Sprintf("%d. %s\n", i+1, event)
+	}
 
 	return mcp.NewToolResultText(resultText), nil
 }
@@ -262,7 +531,7 @@ func main() {
 	// Register list_webhooks tool
 	server.AddTool(mcp.Tool{
 		Name:        "list_webhooks",
-		Description: "List all webhooks from the third-party API",
+		Description: "List all webhook configurations from LoginRadius API",
 		InputSchema: mcp.ToolInputSchema{
 			Type:       "object",
 			Properties: map[string]interface{}{},
@@ -272,38 +541,51 @@ func main() {
 	// Register add_webhook tool
 	server.AddTool(mcp.Tool{
 		Name:        "add_webhook",
-		Description: "Add a new webhook to the third-party API",
+		Description: "Create a new webhook configuration in LoginRadius",
 		InputSchema: mcp.ToolInputSchema{
 			Type: "object",
 			Properties: map[string]interface{}{
-				"url": map[string]interface{}{
+				"target_url": map[string]interface{}{
 					"type":        "string",
-					"description": "The webhook URL endpoint",
+					"description": "The webhook target URL endpoint",
 				},
-				"events": map[string]interface{}{
-					"type":        "array",
-					"description": "List of events to subscribe to",
-					"items": map[string]interface{}{
-						"type": "string",
-					},
-				},
-				"description": map[string]interface{}{
+				"event": map[string]interface{}{
 					"type":        "string",
-					"description": "Optional description for the webhook",
+					"description": "The event that triggers the webhook (e.g., Login, Register, UpdateProfile)",
 				},
-				"metadata": map[string]interface{}{
+				"name": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional name for the webhook",
+				},
+				"secret_name": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional secret name for the webhook",
+				},
+				"custom_objects": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional custom objects associated with the webhook",
+				},
+				"headers": map[string]interface{}{
 					"type":        "object",
-					"description": "Optional metadata for the webhook",
+					"description": "Optional headers to include in webhook requests",
+				},
+				"query_params": map[string]interface{}{
+					"type":        "object",
+					"description": "Optional query parameters to include in webhook requests",
+				},
+				"authentication": map[string]interface{}{
+					"type":        "object",
+					"description": "Optional authentication configuration (auth_type: Basic or Bearer)",
 				},
 			},
-			Required: []string{"url", "events"},
+			Required: []string{"target_url", "event"},
 		},
 	}, webhookServer.addWebhook)
 
 	// Register update_webhook tool
 	server.AddTool(mcp.Tool{
 		Name:        "update_webhook",
-		Description: "Update an existing webhook in the third-party API",
+		Description: "Update an existing webhook configuration in LoginRadius",
 		InputSchema: mcp.ToolInputSchema{
 			Type: "object",
 			Properties: map[string]interface{}{
@@ -311,33 +593,80 @@ func main() {
 					"type":        "string",
 					"description": "The ID of the webhook to update",
 				},
-				"url": map[string]interface{}{
+				"target_url": map[string]interface{}{
 					"type":        "string",
-					"description": "The new webhook URL endpoint",
+					"description": "The new webhook target URL endpoint",
 				},
-				"events": map[string]interface{}{
-					"type":        "array",
-					"description": "New list of events to subscribe to",
-					"items": map[string]interface{}{
-						"type": "string",
-					},
-				},
-				"active": map[string]interface{}{
-					"type":        "boolean",
-					"description": "Whether the webhook is active",
-				},
-				"description": map[string]interface{}{
+				"name": map[string]interface{}{
 					"type":        "string",
-					"description": "New description for the webhook",
+					"description": "Optional new name for the webhook",
 				},
-				"metadata": map[string]interface{}{
+				"secret_name": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional new secret name",
+				},
+				"custom_objects": map[string]interface{}{
+					"type":        "string",
+					"description": "Optional custom objects",
+				},
+				"headers": map[string]interface{}{
 					"type":        "object",
-					"description": "New metadata for the webhook",
+					"description": "Optional headers to include in webhook requests",
+				},
+				"query_params": map[string]interface{}{
+					"type":        "object",
+					"description": "Optional query parameters",
+				},
+				"authentication": map[string]interface{}{
+					"type":        "object",
+					"description": "Optional authentication configuration",
+				},
+			},
+			Required: []string{"webhook_id", "target_url"},
+		},
+	}, webhookServer.updateWebhook)
+
+	// Register get_webhook_by_id tool
+	server.AddTool(mcp.Tool{
+		Name:        "get_webhook_by_id",
+		Description: "Retrieve details of a specific webhook by its ID",
+		InputSchema: mcp.ToolInputSchema{
+			Type: "object",
+			Properties: map[string]interface{}{
+				"webhook_id": map[string]interface{}{
+					"type":        "string",
+					"description": "The ID of the webhook to retrieve",
 				},
 			},
 			Required: []string{"webhook_id"},
 		},
-	}, webhookServer.updateWebhook)
+	}, webhookServer.getWebhookByID)
+
+	// Register delete_webhook tool
+	server.AddTool(mcp.Tool{
+		Name:        "delete_webhook",
+		Description: "Delete a webhook configuration by its ID",
+		InputSchema: mcp.ToolInputSchema{
+			Type: "object",
+			Properties: map[string]interface{}{
+				"webhook_id": map[string]interface{}{
+					"type":        "string",
+					"description": "The ID of the webhook to delete",
+				},
+			},
+			Required: []string{"webhook_id"},
+		},
+	}, webhookServer.deleteWebhook)
+
+	// Register list_webhook_events tool
+	server.AddTool(mcp.Tool{
+		Name:        "list_webhook_events",
+		Description: "List all available webhook events that can be subscribed to",
+		InputSchema: mcp.ToolInputSchema{
+			Type:       "object",
+			Properties: map[string]interface{}{},
+		},
+	}, webhookServer.listWebhookEvents)
 
 	log.Println("Starting webhook manager MCP server...")
 
