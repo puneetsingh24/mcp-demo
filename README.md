@@ -1,20 +1,22 @@
-# Webhook Manager MCP Server
+# LoginRadius Webhook Manager MCP Server
 
-A Golang MCP (Model Context Protocol) server for managing webhooks through a third-party API.
+An MCP (Model Context Protocol) server for managing LoginRadius webhook configurations using the mcp-go SDK.
 
-## Features
+## Overview
 
-This MCP server provides three tools for webhook management:
-
-1. **list_webhooks** - List all webhooks from the API
-2. **add_webhook** - Create a new webhook
-3. **update_webhook** - Update an existing webhook
+This MCP server provides tools to interact with the LoginRadius Webhook Management API, allowing you to:
+- List all webhook configurations
+- Get details of a specific webhook
+- Create new webhook configurations
+- Update existing webhooks
+- Delete webhooks
+- List available webhook events
 
 ## Prerequisites
 
 - Go 1.21 or higher
-- A third-party API that supports webhook management
-- Bearer token for API authentication
+- LoginRadius M2M Bearer Token (for authentication)
+- MCP client that supports the Model Context Protocol
 
 ## Installation
 
@@ -29,139 +31,260 @@ cd mcp-demo
 go mod download
 ```
 
-3. Set up environment variables:
+3. Build the server:
 ```bash
-cp .env.example .env
-# Edit .env with your API credentials
+go build -o loginradius-webhook-mcp main.go
 ```
 
 ## Configuration
 
-Set the following environment variables:
+The server requires the following environment variables:
 
-- `WEBHOOK_API_URL` - Base URL of your webhook API (default: https://api.example.com/v1)
-- `WEBHOOK_BEARER_TOKEN` - Bearer token for API authentication
+- `WEBHOOK_BEARER_TOKEN` (required): Your LoginRadius M2M Bearer Token for API authentication
+- `WEBHOOK_API_URL` (optional): Custom API base URL. Defaults to `https://api.loginradius.com/v2/manage`
+
+### Setting Environment Variables
+
+**Linux/macOS:**
+```bash
+export WEBHOOK_BEARER_TOKEN="your-bearer-token-here"
+```
+
+**Windows (Command Prompt):**
+```cmd
+set WEBHOOK_BEARER_TOKEN=your-bearer-token-here
+```
+
+**Windows (PowerShell):**
+```powershell
+$env:WEBHOOK_BEARER_TOKEN="your-bearer-token-here"
+```
 
 ## Usage
 
 ### Running the Server
 
 ```bash
-export WEBHOOK_BEARER_TOKEN="your-bearer-token-here"
-export WEBHOOK_API_URL="https://api.example.com/v1"
-go run main.go
+./loginradius-webhook-mcp
 ```
 
-### Building the Binary
+The server communicates using stdio transport, so it should be run by an MCP client.
 
-```bash
-go build -o webhook-manager .
-./webhook-manager
-```
+### Available Tools
 
-## MCP Tools
-
-### 1. list_webhooks
-
-Lists all webhooks from the API.
+#### 1. list_webhooks
+Lists all webhook configurations for the tenant.
 
 **Parameters:** None
 
 **Example Response:**
 ```
-Found 2 webhooks:
+Found 2 webhook(s):
 
-1. Webhook ID: wh_123
-   URL: https://example.com/webhook1
-   Active: true
-   Events: [order.created order.updated]
-   Description: Production webhook
-
-2. Webhook ID: wh_456
-   URL: https://example.com/webhook2
-   Active: false
-   Events: [user.signup]
+1. Webhook ID: wh_001
+   Name: User Login Webhook
+   Target URL: https://example.com/webhook/login
+   Event: Login
+   Created: 2025-04-08T12:00:00Z
+   Last Modified: 2025-04-08T12:30:00Z
 ```
 
-### 2. add_webhook
-
-Creates a new webhook.
+#### 2. get_webhook
+Retrieves details of a specific webhook configuration.
 
 **Parameters:**
-- `url` (required, string) - The webhook URL endpoint
-- `events` (required, array of strings) - List of events to subscribe to
-- `description` (optional, string) - Description for the webhook
-- `metadata` (optional, object) - Additional metadata
+- `hookId` (string, required): The unique ID of the webhook
 
 **Example:**
 ```json
 {
-  "url": "https://example.com/my-webhook",
-  "events": ["order.created", "order.updated"],
-  "description": "Production webhook for orders",
-  "metadata": {
-    "environment": "production",
-    "team": "backend"
+  "hookId": "wh_001"
+}
+```
+
+#### 3. create_webhook
+Creates a new webhook configuration.
+
+**Parameters:**
+- `event` (string, required): The event type (e.g., "Login", "Register", "UpdateProfile")
+- `targetUrl` (string, required): The webhook endpoint URL
+- `name` (string, optional): Name for the webhook
+- `secretName` (string, optional): Secret name for webhook security
+- `customObjects` (string, optional): Custom objects associated with the webhook
+- `headers` (object, optional): Custom headers to include in webhook requests
+- `queryParams` (object, optional): Query parameters to include in webhook requests
+- `authentication` (object, optional): Authentication configuration
+
+**Available Events:**
+- Login, Register, UpdateProfile, ResetPassword, ChangePassword
+- EmailVerification, AddEmail, RemoveEmail
+- BlockAccount, DeleteAccount, SetUsername
+- AssignRoles, UnassignRoles, SetPassword
+- LinkAccount, UnlinkAccount
+- UpdatePhoneId, VerifyPhoneNumber
+- CreateCustomObject, UpdateCustomObject, DeleteCustomObject
+- OrgCreated, OrgUpdated, OrgDeleted
+- OrgRoleCreated, OrgRoleUpdated, OrgRoleDeleted
+- OrgConnectionCreated, OrgConnectionUpdated, OrgConnectionDeleted
+- OrgMembershipCreated, OrgMembershipUpdated, OrgMembershipDeleted
+- OrgInvitationCreated
+- And more...
+
+**Example (Basic):**
+```json
+{
+  "event": "Login",
+  "targetUrl": "https://example.com/webhook/login",
+  "name": "User Login Webhook"
+}
+```
+
+**Example (With Authentication):**
+```json
+{
+  "event": "Register",
+  "targetUrl": "https://example.com/webhook/register",
+  "name": "User Registration Webhook",
+  "headers": {
+    "X-Custom-Header": "custom-value"
+  },
+  "authentication": {
+    "authType": "Basic",
+    "basicAuth": {
+      "username": "admin",
+      "password": "secret123"
+    }
   }
 }
 ```
 
-### 3. update_webhook
-
-Updates an existing webhook.
+#### 4. update_webhook
+Updates an existing webhook configuration.
 
 **Parameters:**
-- `webhook_id` (required, string) - The ID of the webhook to update
-- `url` (optional, string) - New webhook URL endpoint
-- `events` (optional, array of strings) - New list of events
-- `active` (optional, boolean) - Whether the webhook is active
-- `description` (optional, string) - New description
-- `metadata` (optional, object) - New metadata
+- `hookId` (string, required): The unique ID of the webhook to update
+- `targetUrl` (string, required): The new target URL
+- `name` (string, optional): New name for the webhook
+- `secretName` (string, optional): New secret name
+- `customObjects` (string, optional): New custom objects
+- `headers` (object, optional): New headers (use `{}` to reset)
+- `queryParams` (object, optional): New query parameters (use `{}` to reset)
+- `authentication` (object, optional): New authentication configuration
 
 **Example:**
 ```json
 {
-  "webhook_id": "wh_123",
-  "active": false,
-  "description": "Disabled for maintenance"
+  "hookId": "wh_001",
+  "targetUrl": "https://example.com/webhook/login-v2",
+  "name": "Updated Login Webhook",
+  "headers": {
+    "X-API-Version": "2.0"
+  }
 }
 ```
 
-## API Integration
+#### 5. delete_webhook
+Deletes a webhook configuration.
 
-The server expects the third-party API to have the following endpoints:
+**Parameters:**
+- `hookId` (string, required): The unique ID of the webhook to delete
 
-- `GET /webhooks` - List all webhooks
-- `POST /webhooks` - Create a new webhook
-- `PUT /webhooks/{id}` - Update a webhook
+**Example:**
+```json
+{
+  "hookId": "wh_001"
+}
+```
 
-All requests include:
-- `Authorization: Bearer {token}` header
-- `Content-Type: application/json` header
+#### 6. list_webhook_events
+Lists all available webhook events that can be subscribed to.
+
+**Parameters:** None
+
+**Example Response:**
+```
+Available webhook events (43):
+
+1. Login
+2. Register
+3. UpdateProfile
+4. ResetPassword
+...
+```
+
+## Authentication Types
+
+The server supports two authentication types for webhooks:
+
+### Basic Authentication
+```json
+{
+  "authentication": {
+    "authType": "Basic",
+    "basicAuth": {
+      "username": "your-username",
+      "password": "your-password"
+    }
+  }
+}
+```
+
+### Bearer Token Authentication
+```json
+{
+  "authentication": {
+    "authType": "Bearer",
+    "bearerToken": {
+      "token": "your-bearer-token"
+    }
+  }
+}
+```
+
+## Error Handling
+
+The server provides detailed error messages for common scenarios:
+- Invalid webhook ID
+- Webhook not found
+- Target URL not reachable
+- Duplicate webhook URL
+- Maximum webhook limit exceeded
+- Invalid event type
+- Authentication failures
+
+Error responses include:
+- Error message
+- Detailed description
+- Error code
+- HTTP status code
+
+## API Reference
+
+For complete API documentation, refer to the [LoginRadius Webhook API Documentation](https://www.loginradius.com/docs/).
 
 ## Development
 
 ### Project Structure
-
 ```
 mcp-demo/
-├── main.go           # Main server implementation
-├── go.mod            # Go module dependencies
-├── go.sum            # Dependency checksums
-├── .env.example      # Example environment variables
-└── README.md         # This file
+├── main.go           # MCP server implementation
+├── go.mod           # Go module dependencies
+└── README.md        # This file
 ```
 
-### Testing
-
-You can test the server using an MCP client or by sending JSON-RPC messages via stdin/stdout.
-
-## Troubleshooting
-
-- **"Warning: WEBHOOK_BEARER_TOKEN not set"** - Make sure to set the `WEBHOOK_BEARER_TOKEN` environment variable
-- **API request failed** - Check that your API URL and bearer token are correct
-- **Connection errors** - Verify network connectivity to the API endpoint
+### Dependencies
+- `github.com/modelcontextprotocol/go-sdk` - MCP SDK for Go
 
 ## License
 
-MIT
+This project is licensed under the MIT License.
+
+## Support
+
+For issues or questions:
+- LoginRadius Support: support@loginradius.com
+- LoginRadius Website: https://www.loginradius.com
+
+## Contributing
+
+Contributions are welcome! Please feel free to submit a Pull Request.
